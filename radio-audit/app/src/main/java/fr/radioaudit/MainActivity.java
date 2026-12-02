@@ -10,6 +10,9 @@ import java.util.Arrays;
 
 public final class MainActivity extends Activity {
     private TextView report;
+    private Button rootButton;
+    private String rootReport="Non lancé (facultatif)";
+    private boolean rootBusy;
     private TelephonyManager tm;
     private DisplayListener listener;
     private TelephonyDisplayInfo display;
@@ -32,16 +35,34 @@ public final class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(18*getResources().getDisplayMetrics().density);
         layout.setPadding(pad,pad,pad,pad);
-        TextView title=new TextView(this);title.setText("Free Mobile — Radio Audit 2.0.1");title.setTextSize(25);layout.addView(title);
-        TextView note=new TextView(this);note.setText("Lecture seule. Aucun root, aucun changement de réseau. Le rapport ne contient ni IMEI, ni IMSI, ni numéro de téléphone, ni identifiant de cellule.");layout.addView(note);
+        TextView title=new TextView(this);title.setText("Free Mobile — Radio Audit 3.0");title.setTextSize(25);layout.addView(title);
+        TextView note=new TextView(this);note.setText("Lecture seule. Root facultatif, aucun changement de réseau. Le rapport ne contient ni IMEI, ni IMSI, ni numéro de téléphone, ni identifiant de cellule.");layout.addView(note);
         Button run=new Button(this);run.setText("Diagnostiquer");layout.addView(run);
         Button bands=new Button(this);bands.setText("Autoriser les bandes (facultatif)");layout.addView(bands);
+        rootButton=new Button(this);rootButton.setText("Diagnostic KernelSU (lecture seule)");layout.addView(rootButton);
+        rootButton.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Lecture root facultative").setMessage("Lire uniquement le cache radio et les codes CSC. Aucun réglage modifié. Ne pas accorder si vous ne faites pas confiance à cette application.").setNegativeButton("Annuler",null).setPositiveButton("Lire",(d,which)->startRoot()).show());
         Button copy=new Button(this);copy.setText("Copier le rapport");layout.addView(copy);
         report=new TextView(this);report.setTextIsSelectable(true);report.setText("Appuyez sur Diagnostiquer.");layout.addView(report);
         ScrollView scroll=new ScrollView(this);scroll.addView(layout);setContentView(scroll);
         run.setOnClickListener(v->startAudit());
         bands.setOnClickListener(v->requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},2));
         copy.setOnClickListener(v->{ClipboardManager cb=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cb.setPrimaryClip(ClipData.newPlainText("Radio audit",report.getText()));Toast.makeText(this,"Rapport copié",Toast.LENGTH_SHORT).show();});
+    }
+    private void startRoot(){
+        if(rootBusy)return;
+        if(tm==null){
+            startAudit();
+            if(tm==null)return;
+        }
+        rootBusy=true;rootButton.setEnabled(false);rootReport="Lecture en cours…";refresh();
+        new Thread(()->{
+            String result=RootAudit.run();
+            final String output="Instantané : "+new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.ROOT).format(new java.util.Date())+"\n"+result;
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                rootBusy=false;rootButton.setEnabled(true);rootReport=output;refresh();
+            });
+        },"root-audit").start();
     }
     private void startAudit(){
         if(checkSelfPermission(Manifest.permission.READ_PHONE_STATE)!=PackageManager.PERMISSION_GRANTED){
@@ -160,6 +181,7 @@ public final class MainActivity extends Activity {
             if(count==0)b.append("Aucune cellule NR servante exposée.\n");
         }catch(RuntimeException e){b.append("Bandes indisponibles.\n");}
         appendNetworkDetails(b);
+        b.append("\n=== KERNELSU : CACHE RADIO ===\n").append(rootReport).append("\n");
         b.append("\nLes données du modem sont des instantanés ; aucune absence de donnée ne prouve une incompatibilité.\n");
         report.setText(b.toString());
     }

@@ -15,14 +15,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Test radio parser and privacy whitelist
+        run: |
+          mkdir -p /tmp/audit-test
+          javac -d /tmp/audit-test radio-audit/app/src/main/java/fr/radioaudit/RadioSnapshot.java radio-audit/tests/RadioSnapshotTest.java
+          java -cp /tmp/audit-test fr.radioaudit.RadioSnapshotTest
       - name: Build diagnostic APK
         run: gradle -p radio-audit :app:assembleDebug --no-daemon
       - name: Verify signature
         run: |
           SIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           "$SIGNER" verify radio-audit/app/build/outputs/apk/debug/app-debug.apk
-          cp radio-audit/app/build/outputs/apk/debug/app-debug.apk FreeMobile-RadioAudit-2.0.1.apk
+          cp radio-audit/app/build/outputs/apk/debug/app-debug.apk FreeMobile-RadioAudit-3.0.apk
       - uses: actions/upload-artifact@v4
         with:
           name: FreeMobile-RadioAudit
-          path: FreeMobile-RadioAudit-2.0.1.apk
+          path: FreeMobile-RadioAudit-3.0.apk
