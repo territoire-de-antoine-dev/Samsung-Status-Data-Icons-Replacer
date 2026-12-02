@@ -14,6 +14,12 @@ public final class MainActivity extends Activity {
     private DisplayListener listener;
     private TelephonyDisplayInfo display;
     private boolean running;
+    private PhysicalListener physicalListener;
+    private boolean physicalRunning;
+    private String physicalReport="Non reçu";
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private boolean auditing;
+    private final Runnable tick=new Runnable(){public void run(){if(auditing){refresh();handler.postDelayed(this,3000);}}};
     private int sub=-1;
     private static final String[] KEYS={
         CarrierConfigManager.KEY_CARRIER_NR_AVAILABILITIES_INT_ARRAY,
@@ -26,7 +32,7 @@ public final class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(18*getResources().getDisplayMetrics().density);
         layout.setPadding(pad,pad,pad,pad);
-        TextView title=new TextView(this);title.setText("Free Mobile — Radio Audit");title.setTextSize(25);layout.addView(title);
+        TextView title=new TextView(this);title.setText("Free Mobile — Radio Audit 2.0");title.setTextSize(25);layout.addView(title);
         TextView note=new TextView(this);note.setText("Lecture seule. Aucun root, aucun changement de réseau. Le rapport ne contient ni IMEI, ni IMSI, ni numéro de téléphone, ni identifiant de cellule.");layout.addView(note);
         Button run=new Button(this);run.setText("Diagnostiquer");layout.addView(run);
         Button bands=new Button(this);bands.setText("Autoriser les bandes (facultatif)");layout.addView(bands);
@@ -41,21 +47,81 @@ public final class MainActivity extends Activity {
         if(checkSelfPermission(Manifest.permission.READ_PHONE_STATE)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.READ_PHONE_STATE},1);return;
         }
-        stopListener();display=null;
+        stopListener();display=null;physicalReport="En attente de callback";
         sub=SubscriptionManager.getActiveDataSubscriptionId();
         if(!SubscriptionManager.isValidSubscriptionId(sub)){report.setText("Aucune SIM de données active.");return;}
         tm=getSystemService(TelephonyManager.class).createForSubscriptionId(sub);
         listener=new DisplayListener();
         try{tm.registerTelephonyCallback(getMainExecutor(),listener);running=true;}catch(RuntimeException ignored){}
-        refresh();
+        physicalListener=new PhysicalListener();
+        try{tm.registerTelephonyCallback(getMainExecutor(),physicalListener);physicalRunning=true;}
+        catch(SecurityException e){physicalReport="Accès privilégié refusé par Android (NR-CA indéterminée)";}
+        catch(RuntimeException e){physicalReport="Indisponible : "+e.getClass().getSimpleName();}
+        auditing=true;handler.post(tick);
     }
+    private final class PhysicalListener extends TelephonyCallback implements TelephonyCallback.PhysicalChannelConfigListener {
+        @Override public void onPhysicalChannelConfigChanged(java.util.List<PhysicalChannelConfig> configs){
+            StringBuilder out=new StringBuilder();int nr=0;
+            if(configs!=null)for(PhysicalChannelConfig c:configs){
+                int status=c.getConnectionStatus();
+                boolean serving=status==PhysicalChannelConfig.CONNECTION_PRIMARY_SERVING||status==PhysicalChannelConfig.CONNECTION_SECONDARY_SERVING;
+                if(serving&&c.getNetworkType()==TelephonyManager.NETWORK_TYPE_NR)nr++;
+                out.append(rat(c.getNetworkType())).append(" | bande ").append(c.getBand()).append(" | état ").append(status).append(" | DL ").append(bandwidth(c.getCellBandwidthDownlinkKhz())).append("\n");
+            }
+            out.append("Porteuses NR servantes rapportées : ").append(nr).append("\n");
+            if(nr>=2)out.append("Plusieurs porteuses NR servantes rapportées : indice de NR-CA, à corroborer.\n");
+            else out.append("NR-CA non confirmée par ce relevé.\n");
+            physicalReport=out.toString();if(auditing)refresh();
+        }
+    }
+    private static String bandwidth(int khz){return khz<=0||khz==Integer.MAX_VALUE?"inconnue":String.format(java.util.Locale.ROOT,"%.1f MHz",khz/1000.0);}
     private final class DisplayListener extends TelephonyCallback implements TelephonyCallback.DisplayInfoListener{
         @Override public void onDisplayInfoChanged(TelephonyDisplayInfo info){display=info;refresh();}
     }
-    private void stopListener(){if(running&&tm!=null&&listener!=null){try{tm.unregisterTelephonyCallback(listener);}catch(RuntimeException ignored){}}running=false;}
+    private void stopListener(){auditing=false;handler.removeCallbacks(tick);if(running&&tm!=null&&listener!=null){try{tm.unregisterTelephonyCallback(listener);}catch(RuntimeException ignored){}}running=false;if(physicalRunning&&tm!=null&&physicalListener!=null){try{tm.unregisterTelephonyCallback(physicalListener);}catch(RuntimeException ignored){}}physicalRunning=false;}
     @Override public void onStop(){stopListener();super.onStop();}
-    @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){super.onRequestPermissionsResult(code,p,grants);startAudit();}
+    @Override public void onDestroy(){stopListener();super.onDestroy();}
+    @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){super.onRequestPermissionsResult(code,p,grants);if(code==1&&(grants.length==0||grants[0]!=PackageManager.PERMISSION_GRANTED)){report.setText("Permission téléphone refusée. Aucun diagnostic lancé.");return;}startAudit();}
     private static String rat(int n){return n==TelephonyManager.NETWORK_TYPE_NR?"NR (5G)":n==TelephonyManager.NETWORK_TYPE_LTE?"LTE (4G)":"Type Android "+n;}
+    private void appendNetworkDetails(StringBuilder b){
+        b.append("\n=== MODEM ET POLITIQUE RADIO ===\n");
+        try{b.append("Baseband : ").append(Build.getRadioVersion()).append("\n");}catch(RuntimeException e){b.append("Baseband indisponible\n");}
+        try{b.append("Carrier ID Android : ").append(tm.getSimCarrierId()).append("\n");b.append("Nom du profil : ").append(tm.getSimCarrierIdName()).append("\n");}catch(RuntimeException e){b.append("Profil Android indisponible\n");}
+        if(Build.VERSION.SDK_INT>=33){
+            int[] reasons={TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER,TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_CARRIER,TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_POWER};
+            String[] labels={"Utilisateur","Opérateur","Énergie"};
+            for(int i=0;i<reasons.length;i++){
+                b.append(labels[i]).append(" : ");
+                try{long mask=tm.getAllowedNetworkTypesForReason(reasons[i]);b.append("0x").append(Long.toHexString(mask)).append(" | NR autorisé = ").append((mask&TelephonyManager.NETWORK_TYPE_BITMASK_NR)!=0).append("\n");}
+                catch(SecurityException e){b.append("accès privilégié refusé\n");}
+                catch(RuntimeException e){b.append("indisponible : ").append(e.getClass().getSimpleName()).append("\n");}
+            }
+        }
+        b.append("\n=== ENREGISTREMENT RÉSEAU ===\n");
+        try{
+            ServiceState ss=tm.getServiceState();
+            if(ss==null){b.append("ServiceState indisponible\n");}
+            else{
+                b.append("État service : ").append(ss.getState()).append("\n");
+                int[] widths=ss.getCellBandwidths();
+                b.append("Largeurs de bande rapportées (kHz, RAT non distinguée) : ").append(Arrays.toString(widths)).append("\n");
+                boolean seen=false;
+                for(NetworkRegistrationInfo n:ss.getNetworkRegistrationInfoList()){
+                    if(n.getTransportType()!=AccessNetworkConstants.TRANSPORT_TYPE_WWAN)continue;
+                    seen=true;
+                    b.append("Domaine ").append(n.getDomain()==NetworkRegistrationInfo.DOMAIN_PS?"PS données":n.getDomain()==NetworkRegistrationInfo.DOMAIN_CS?"CS voix":String.valueOf(n.getDomain()));
+                    b.append(" | RAT ").append(rat(n.getAccessNetworkTechnology())).append(" | enregistré ").append(Build.VERSION.SDK_INT>=34?n.isNetworkRegistered():n.isRegistered()).append("\n");
+                    if(Build.VERSION.SDK_INT>=35){
+                        try{Object cause=NetworkRegistrationInfo.class.getMethod("getRejectCause").invoke(n);b.append("  Cause de rejet : ").append(cause).append(" (0 = non rapportée)\n");}
+                        catch(Exception e){b.append("  Cause de rejet non exposée\n");}
+                    }else b.append("  Cause de rejet : API 35 nécessaire\n");
+                }
+                if(!seen)b.append("Aucun enregistrement cellulaire exposé\n");
+            }
+        }catch(RuntimeException e){b.append("ServiceState non accessible : ").append(e.getClass().getSimpleName()).append("\n");}
+        b.append("\n=== PORTEUSES PHYSIQUES ===\n").append(physicalReport).append("\n");
+        b.append("Configuration Samsung CSC/OMC et combinaisons modem : non exposées par les API publiques.\n");
+    }
     private void refresh(){
         if(tm==null)return;
         StringBuilder b=new StringBuilder("Modèle : "+Build.MODEL+"\nAndroid API : "+Build.VERSION.SDK_INT+"\nFirmware : "+Build.DISPLAY+"\n");
@@ -93,7 +159,8 @@ public final class MainActivity extends Activity {
             }
             if(count==0)b.append("Aucune cellule NR servante exposée.\n");
         }catch(RuntimeException e){b.append("Bandes indisponibles.\n");}
-        b.append("\nNR-CA : non confirmable par cette API seule. Plusieurs bandes visibles ne prouvent pas une agrégation active.\n");
+        appendNetworkDetails(b);
+        b.append("\nLes données du modem sont des instantanés ; aucune absence de donnée ne prouve une incompatibilité.\n");
         report.setText(b.toString());
     }
 }
