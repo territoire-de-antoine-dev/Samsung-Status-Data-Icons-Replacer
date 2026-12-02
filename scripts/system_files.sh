@@ -32,6 +32,7 @@ WANT_BUILD_PROP="${14:-false}"
 WANT_FRAMEWORK_RRO="${15:-false}"
 WANT_PIT="${16:-false}"
 WANT_WALLPAPER_RES="${17:-false}"
+WANT_SYSTEMUI="${18:-false}"
 
 chmod +x tools/android-tools/* tools/erofs-utils/* 2>/dev/null || true
 
@@ -57,13 +58,17 @@ TARGETS=""
 [ "$WANT_BUILD_PROP" = "true" ] && TARGETS="$TARGETS build.prop"
 TARGETS="${TARGETS# }"
 
-if [ -z "$TARGETS" ] && [ "$WANT_SUPER_CONFIG" != "true" ] && [ "$WANT_FRAMEWORK_RRO" != "true" ] && [ "$WANT_PIT" != "true" ] && [ "$WANT_WALLPAPER_RES" != "true" ]; then
+if [ -z "$TARGETS" ] && [ "$WANT_SUPER_CONFIG" != "true" ] && [ "$WANT_FRAMEWORK_RRO" != "true" ] && [ "$WANT_PIT" != "true" ] && [ "$WANT_WALLPAPER_RES" != "true" ] && [ "$WANT_SYSTEMUI" != "true" ]; then
   echo "❌ No targets selected!"
   exit 1
 fi
 
 echo ""; echo "[1/8] Downloading..."
-wget -q --no-check-certificate --content-disposition "$URL"
+if [ "$WANT_SYSTEMUI" = "true" ]; then
+  wget --progress=dot:giga --content-disposition -- "$URL"
+else
+  wget -q --no-check-certificate --content-disposition "$URL"
+fi
 ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -1)
 [ ! -f "$ZIP_FILE" ] && { echo "❌ Download failed"; exit 1; }
 FILESIZE=$(stat -c%s "$ZIP_FILE")
@@ -157,6 +162,52 @@ else
     simg2img "$PRODUCT_IMG" "product_unsparse.img" 2>/dev/null
     PRODUCT_IMG="product_unsparse.img"
   fi
+fi
+
+if [ "$WANT_SYSTEMUI" = "true" ]; then
+  echo ""; echo "[SystemUI] Searching system, system_ext and product images"
+  mkdir -p output/SystemUI
+  for PART in system system_ext product; do
+    IMG=$(find super_dump -maxdepth 1 -type f \( -name "${PART}.img" -o -name "${PART}_a.img" \) 2>/dev/null | head -n 1)
+    if [ -z "$IMG" ]; then
+      IMG=$(find . -maxdepth 1 -type f \( -name "${PART}.img" -o -name "${PART}.img.lz4" \) | head -n 1)
+    fi
+    [ -n "$IMG" ] && [ -f "$IMG" ] || { echo "  $PART: absent"; continue; }
+    echo "  Inspecting $PART ($IMG)"
+    if [[ "$IMG" == *.lz4 ]]; then
+      lz4 -d "$IMG" "ui_${PART}.img"
+      IMG="ui_${PART}.img"
+    fi
+    if file "$IMG" | grep -qi sparse; then
+      simg2img "$IMG" "ui_${PART}_raw.img"
+      IMG="ui_${PART}_raw.img"
+    fi
+    DEST="output/SystemUI/$PART"; mkdir -p "$DEST" ui_extracted
+    if tools/erofs-utils/extract.erofs -i "$IMG" -x -o ui_extracted/ >/dev/null 2>&1; then
+      while IFS= read -r -d "" APK; do
+        REL="${APK#ui_extracted/}"; mkdir -p "$DEST/$(dirname "$REL")"; cp "$APK" "$DEST/$REL"
+        echo "    Found: $PART/$REL"
+      done < <(find ui_extracted -type f -iname "*systemui*.apk" -print0)
+    else
+      echo "    Trying ext4 paths"
+      for BASE in "" "/system" "/system_ext" "/product" "/system/system_ext"; do
+        for NAME in SystemUI SecSystemUI; do
+          SRC="$BASE/priv-app/$NAME/$NAME.apk"
+          if debugfs -R "stat $SRC" "$IMG" 2>/dev/null | grep -q "Type: regular"; then
+            mkdir -p "$DEST$(dirname "$SRC")"
+            debugfs -R "dump $SRC $DEST$SRC" "$IMG" 2>/dev/null
+            echo "    Found: $PART$SRC"
+          fi
+        done
+      done
+    fi
+    rm -rf ui_extracted "ui_${PART}.img" "ui_${PART}_raw.img"
+  done
+  find output/SystemUI -type f -iname "*.apk" | sort > output/SystemUI/inventory.txt
+  if ! grep -qiE "/(Sec)?SystemUI\.apk$" output/SystemUI/inventory.txt; then
+    echo "No main SystemUI APK identified"; cat output/SystemUI/inventory.txt; exit 1
+  fi
+  echo "SystemUI APKs found:"; cat output/SystemUI/inventory.txt
 fi
 
 if [ "$WANT_FRAMEWORK_RRO" = "true" ]; then

@@ -1,0 +1,35 @@
+# Targeted SystemUI extraction using the original SamFWDumper script in this fork.
+name: Network Icons Extractor
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'SamFW direct HTTPS download URL'
+        required: true
+        type: string
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget unzip lz4 xz-utils android-sdk-libsparse-utils e2fsprogs
+      - name: Extract SystemUI only
+        env:
+          FIRMWARE_URL: ${{ inputs.url }}
+        run: |
+          [[ "$FIRMWARE_URL" == https://* ]] || exit 1
+          bash scripts/system_files.sh "$FIRMWARE_URL" 0 false false false false false false false false false false false false false false false true
+          mkdir -p result
+          tar -xf output/SystemUI.tar -C result
+          cp ap_code.txt csc_code.txt result/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SystemUI-targeted
+          path: result/
+          if-no-files-found: error
+          retention-days: 7
