@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(18*getResources().getDisplayMetrics().density);
         layout.setPadding(pad,pad,pad,pad);
-        TextView title=new TextView(this);title.setText("Free Mobile — Radio Audit 2.0");title.setTextSize(25);layout.addView(title);
+        TextView title=new TextView(this);title.setText("Free Mobile — Radio Audit 2.0.1");title.setTextSize(25);layout.addView(title);
         TextView note=new TextView(this);note.setText("Lecture seule. Aucun root, aucun changement de réseau. Le rapport ne contient ni IMEI, ni IMSI, ni numéro de téléphone, ni identifiant de cellule.");layout.addView(note);
         Button run=new Button(this);run.setText("Diagnostiquer");layout.addView(run);
         Button bands=new Button(this);bands.setText("Autoriser les bandes (facultatif)");layout.addView(bands);
@@ -88,8 +88,8 @@ public final class MainActivity extends Activity {
         try{b.append("Baseband : ").append(Build.getRadioVersion()).append("\n");}catch(RuntimeException e){b.append("Baseband indisponible\n");}
         try{b.append("Carrier ID Android : ").append(tm.getSimCarrierId()).append("\n");b.append("Nom du profil : ").append(tm.getSimCarrierIdName()).append("\n");}catch(RuntimeException e){b.append("Profil Android indisponible\n");}
         if(Build.VERSION.SDK_INT>=33){
-            int[] reasons={TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER,TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_CARRIER,TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_POWER};
-            String[] labels={"Utilisateur","Opérateur","Énergie"};
+            int[] reasons={TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER,TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_CARRIER};
+            String[] labels={"Utilisateur","Opérateur"};
             for(int i=0;i<reasons.length;i++){
                 b.append(labels[i]).append(" : ");
                 try{long mask=tm.getAllowedNetworkTypesForReason(reasons[i]);b.append("0x").append(Long.toHexString(mask)).append(" | NR autorisé = ").append((mask&TelephonyManager.NETWORK_TYPE_BITMASK_NR)!=0).append("\n");}
