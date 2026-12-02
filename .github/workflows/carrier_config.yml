@@ -1,0 +1,36 @@
+name: Carrier Config Extractor
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Fresh direct HTTPS SamFW firmware link
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y wget curl lz4 android-sdk-libsparse-utils e2fsprogs
+      - name: Validate scripts
+        run: bash -n scripts/carrier_display.sh && python3 -m py_compile scripts/carrier_display_report.py
+      - name: Extract carrier display settings
+        env:
+          FIRMWARE_URL: ${{ inputs.url }}
+        run: |
+          [[ "$FIRMWARE_URL" == https://* ]] || exit 1
+          bash scripts/carrier_display.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Carrier-display-report
+          path: report/
+          if-no-files-found: warn
+          retention-days: 7
