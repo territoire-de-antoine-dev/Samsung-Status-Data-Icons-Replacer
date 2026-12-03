@@ -1,2 +1,2 @@
 plugins { id 'com.android.application' }
-android { namespace 'fr.radioaudit'; compileSdk 34; defaultConfig { applicationId 'fr.radioaudit'; minSdk 31; targetSdk 34; versionCode 4; versionName '3.0' }; compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 } }
+android { namespace 'fr.radioaudit'; compileSdk 34; defaultConfig { applicationId 'fr.radioaudit'; minSdk 31; targetSdk 34; versionCode 5; versionName '4.0' }; compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 } }

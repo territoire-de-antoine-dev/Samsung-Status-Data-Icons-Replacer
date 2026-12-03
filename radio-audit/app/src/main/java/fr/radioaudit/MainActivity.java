@@ -10,6 +10,7 @@ import java.util.Arrays;
 
 public final class MainActivity extends Activity {
     private TextView report;
+    private TextView samsungReport;
     private Button rootButton;
     private String rootReport="Non lancé (facultatif)";
     private boolean rootBusy;
@@ -35,19 +36,33 @@ public final class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(18*getResources().getDisplayMetrics().density);
         layout.setPadding(pad,pad,pad,pad);
-        TextView title=new TextView(this);title.setText("Free Mobile — Radio Audit 3.0");title.setTextSize(25);layout.addView(title);
+        TextView title=new TextView(this);title.setText("Free Mobile — Radio Audit 4.0");title.setTextSize(25);layout.addView(title);
         TextView note=new TextView(this);note.setText("Lecture seule. Root facultatif, aucun changement de réseau. Le rapport ne contient ni IMEI, ni IMSI, ni numéro de téléphone, ni identifiant de cellule.");layout.addView(note);
         Button run=new Button(this);run.setText("Diagnostiquer");layout.addView(run);
         Button bands=new Button(this);bands.setText("Autoriser les bandes (facultatif)");layout.addView(bands);
         rootButton=new Button(this);rootButton.setText("Diagnostic KernelSU (lecture seule)");layout.addView(rootButton);
         rootButton.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Lecture root facultative").setMessage("Lire uniquement le cache radio et les codes CSC. Aucun réglage modifié. Ne pas accorder si vous ne faites pas confiance à cette application.").setNegativeButton("Annuler",null).setPositiveButton("Lire",(d,which)->startRoot()).show());
+        TextView samsungTitle=new TextView(this);samsungTitle.setText("Samsung Edition — observation de ServiceMode");samsungTitle.setTextSize(20);layout.addView(samsungTitle);
+        TextView samsungNote=new TextView(this);samsungNote.setText("Facultatif : Android demande une permission d’accessibilité sensible. Le service est limité aux deux applications ServiceMode Samsung et ne lit que pendant une session de trois minutes. Il ne voit pas un flux modem en arrière-plan. Vous pouvez le désactiver dans les paramètres après le test.");layout.addView(samsungNote);
+        Button access=new Button(this);access.setText("Ouvrir les paramètres d’accessibilité");layout.addView(access);
+        access.setOnClickListener(v->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        Button arm=new Button(this);arm.setText("Démarrer une observation (3 min)");layout.addView(arm);
+        arm.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Observer ServiceMode").setMessage("Ouvrez ensuite ServiceMode vous-même, sur l’écran des mesures radio. Revenez ici pour terminer. Aucun autre écran ne sera lu par ce service.").setNegativeButton("Annuler",null).setPositiveButton("Démarrer",(d,which)->{SamsungSession.arm(this);updateSamsung();}).show());
+        Button stop=new Button(this);stop.setText("Terminer et afficher le relevé");layout.addView(stop);
+        stop.setOnClickListener(v->{SamsungSession.stop(this);updateSamsung();});
+        Button clear=new Button(this);clear.setText("Effacer le relevé Samsung");layout.addView(clear);
+        clear.setOnClickListener(v->{SamsungSession.prefs(this).edit().clear().apply();updateSamsung();});
+        samsungReport=new TextView(this);samsungReport.setTextIsSelectable(true);layout.addView(samsungReport);
+        updateSamsung();
         Button copy=new Button(this);copy.setText("Copier le rapport");layout.addView(copy);
         report=new TextView(this);report.setTextIsSelectable(true);report.setText("Appuyez sur Diagnostiquer.");layout.addView(report);
         ScrollView scroll=new ScrollView(this);scroll.addView(layout);setContentView(scroll);
         run.setOnClickListener(v->startAudit());
         bands.setOnClickListener(v->requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},2));
-        copy.setOnClickListener(v->{ClipboardManager cb=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cb.setPrimaryClip(ClipData.newPlainText("Radio audit",report.getText()));Toast.makeText(this,"Rapport copié",Toast.LENGTH_SHORT).show();});
+        copy.setOnClickListener(v->{ClipboardManager cb=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cb.setPrimaryClip(ClipData.newPlainText("Radio audit",report.getText()+"\n\n=== SAMSUNG SERVICEMODE ===\n"+SamsungSession.summary(this)));Toast.makeText(this,"Rapport copié",Toast.LENGTH_SHORT).show();});
     }
+    private void updateSamsung(){if(samsungReport!=null)samsungReport.setText(SamsungSession.summary(this));}
+    @Override public void onResume(){super.onResume();updateSamsung();}
     private void startRoot(){
         if(rootBusy)return;
         if(tm==null){
